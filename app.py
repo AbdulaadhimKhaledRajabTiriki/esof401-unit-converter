@@ -3,9 +3,11 @@ import logging
 import math
 import os
 import sys
+import time
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 STUDENT_NAME = os.getenv("STUDENT_NAME", "Abdulaadhim Khaled Rajab Tiriki, Moaad Sifelesllam Eruwab")
 STUDENT_ID = os.getenv("STUDENT_ID", "20222022783, 20222022782")
@@ -38,7 +40,21 @@ CONVERSIONS = {
     ("fahrenheit", "celsius"): lambda v: (v - 32) * 5 / 9,
 }
 
+REQUEST_COUNT = Counter("app_requests_total", "Total requests", ["path", "status"])
+REQUEST_TIME = Histogram("app_request_duration_seconds", "Response time", ["path"])
+
 app = FastAPI(title="Unit Converter API")
+
+
+@app.middleware("http")
+async def count_requests(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    path = request.url.path
+    if path != "/metrics":
+        REQUEST_COUNT.labels(path=path, status=response.status_code).inc()
+        REQUEST_TIME.labels(path=path).observe(time.perf_counter() - start)
+    return response
 
 
 @app.get("/")
@@ -67,3 +83,8 @@ def convert(value: float, from_unit: str, to_unit: str):
 
     logger.info(f"Converted {value} {from_unit} to {result} {to_unit}")
     return {"value": value, "from": from_unit, "to": to_unit, "result": result}
+
+
+@app.get("/metrics")
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
